@@ -14,7 +14,7 @@ case "${CIVITAI_MODEL:-}" in ""|PASTE_*) echo "ERROR: put the model in civitai.e
 
 # Find the one file the link means, check it is a Krea 2 model, then download it and check its SHA-256.
 # Civitai: its API names the file. Hugging Face: the repo's single-file model (a .safetensors at its top, not the diffusers folders).
-# The model is always saved as diffusion_models/model.safetensors — the pack's workflow loads that name.
+# The model is saved as diffusion_models/model.safetensors — the pack's workflow loads that name — or model.gguf, which the worker swaps in.
 python3 - <<'PY'
 import hashlib, json, os, re, struct, sys, urllib.request
 token, link, hf_token = os.environ.get("CIVITAI_TOKEN", ""), os.environ["CIVITAI_MODEL"].strip(), os.environ.get("HF_TOKEN", "")
@@ -27,6 +27,7 @@ def download(url, dest, sha, name, headers={}):
     if sha and h.hexdigest() != sha: fail(f"{name} does not match its SHA-256 — try the build again")
     print("SHA-256 OK" if sha else "No SHA-256 listed for this file — not checked")
 dest = "/comfyui/models/diffusion_models/model.safetensors"
+open("/tmp/model.dest", "w").write(dest)
 hf = None if "civitai.com" in link or re.fullmatch(r"\d+", link) else \
     re.fullmatch(r"(?:https?://huggingface\.co/)?([\w.-]+/[\w.-]+)(?:/(?:blob|resolve|tree)/[^/]+(?:/(.+?))?)?/?(?:\?.*)?", link)
 if hf:
@@ -51,15 +52,21 @@ if hf:
     json.dump({"repo": repo, "name": repo.split("/")[-1], "file": f["rfilename"], "base": "Krea 2"}, open("/comfyui/models/diffusion_models/model.json", "w"))
     sys.exit(0)
 if not token or token.startswith("PASTE_"): fail("put your Civitai token in civitai.env (or at the top of the Dockerfile)")
-# the whole model as one .safetensors that plain ComfyUI loads: INT8 first, then FP8 (not GGUF, NVFP4, INT4, MXFP8, BF16)
+# the whole model as one file: INT8 first, then FP8 (both fit a 24 GB GPU), then BF16/FP16, then GGUF (its largest = best quality),
+# NVFP4 only when that is all there is (not INT4, MXFP8: they need other nodes or GPUs)
+def gguf(f): return f.get("metadata", {}).get("format") == "GGUF" or f["name"].lower().endswith(".gguf")
 def rank(f):
-    fp, name = (f.get("metadata", {}).get("fp") or "").lower(), f["name"].lower()
-    if f.get("type") not in ("Model", "Diffusion Model") or not name.endswith(".safetensors") or f.get("sizeKB", 0) < 10e6: return None
-    if re.search(r"nvfp4|int4|gguf|mxfp|w[0-7]a\d", name) or fp in ("nvfp4", "int4", "mxfp8"): return None
-    return 0 if fp == "int8" or "int8" in name else 1 if fp == "fp8" or "fp8" in name else None
-def usable(v): return sorted((f for f in v.get("files", []) if rank(f) is not None), key=lambda f: (rank(f), f.get("sizeKB", 0)))
+    fp, name, kb = (f.get("metadata", {}).get("fp") or "").lower(), f["name"].lower(), f.get("sizeKB", 0)
+    if f.get("type") not in ("Model", "Diffusion Model", "UNet") or kb < 3e6: return None
+    if gguf(f): return 3 if name.endswith(".gguf") else None
+    if not name.endswith(".safetensors") or re.search(r"int4|mxfp|w[0-7]a\d", name) or fp in ("int4", "mxfp8"): return None
+    if fp == "nvfp4" or "nvfp4" in name: return 4
+    if fp == "int8" or "int8" in name: return 0
+    if fp == "fp8" or "fp8" in name: return 1
+    return 2 if fp in ("bf16", "fp16") or re.search(r"bf16|fp16", name) else None
+def usable(v): return sorted((f for f in v.get("files", []) if rank(f) is not None), key=lambda f: (rank(f), -f["sizeKB"] if gguf(f) else f["sizeKB"]))
 def signed(f): return f["downloadUrl"] + ("&" if "?" in f["downloadUrl"] else "?") + "token=" + token
-def part(f, a, b): return urllib.request.urlopen(urllib.request.Request(signed(f), headers={"Range": f"bytes={a}-{b}", "User-Agent": "cobaltpear"}), timeout=120).read()
+def part(f, a, b): return urllib.request.urlopen(urllib.request.Request(signed(f), headers={"Range": f"bytes={a}-{b}", "User-Agent": "cobaltpear"}), timeout=120).read(b - a + 1)
 def opens(f):
     try: part(f, 0, 7); return True
     except urllib.error.HTTPError as e:
@@ -75,7 +82,9 @@ else:
     m = re.search(r"/models/(\d+)", link) or fail(f"CIVITAI_MODEL {link!r} is not a Civitai model link")
     vs = get(f"models/{m.group(1)}")["modelVersions"]
     mine = [v for v in vs if v.get("baseModel") == "Krea 2"] or fail("no version of this model is Krea 2" + (" — its versions are Krea 2 Turbo: use cobaltpear/civitai-krea2-turbo for it" if any(v.get("baseModel") == "Krea 2 Turbo" for v in vs) else ""))
-    version = next((v for v in mine if usable(v) and opens(usable(v)[0])), None) or fail("no version of this model has an INT8 or FP8 .safetensors file your token can download (Early Access versions need Buzz on Civitai)")   # the newest one
+    # the newest version with an INT8 or FP8 file (creators often put BF16, FP8, INT8 … in separate versions), else the newest with any file the worker loads
+    ok = [v for v in mine if usable(v) and opens(usable(v)[0])]
+    version = next((v for v in ok if rank(usable(v)[0]) < 2), ok[0] if ok else None) or fail("no version of this model has a file your token can download (Early Access versions need Buzz on Civitai)")
     version = get(f"model-versions/{version['id']}")
 base, kind = version.get("baseModel", ""), version.get("model", {}).get("type", "")
 print(f"Civitai: {version.get('model', {}).get('name')} — {version.get('name')} (version {version['id']}, {base}, {kind})")
@@ -83,15 +92,31 @@ if kind != "Checkpoint": fail(f"this is a {kind}, not a Checkpoint")
 if base == "Krea 2 Turbo": fail("this model's base is Krea 2 Turbo — use cobaltpear/civitai-krea2-turbo for it (this worker takes Krea 2 models only)")
 if base != "Krea 2": fail(f"this model's base is {base} — this worker takes Krea 2 models only")
 files = usable(version)
-if not files: fail("no INT8 or FP8 .safetensors file of the whole model in this version (GGUF, NVFP4, INT4 and BF16 files are not taken) — pick another version")
+if not files: fail("this version has no model file the worker loads (INT8, FP8, BF16, FP16, NVFP4 .safetensors or .gguf; INT4 and MXFP8 are not taken) — pick another version")
 f = files[0]
 if not opens(f): fail("Civitai won't let your token download this version — it may be in Early Access (pay with Buzz on its page) — pick another version")
-n = struct.unpack("<Q", part(f, 0, 7))[0]
-if not is_krea2(json.loads(part(f, 8, 7 + n))): fail(f"{f['name']} is not a Krea 2 model inside, though Civitai lists it as {base} — pick another version")
+if gguf(f):   # the tensor names stand in plain text at the start of a GGUF file
+    head = part(f, 0, (1 << 20) - 1)
+    if head[:4] != b"GGUF": fail(f"{f['name']} is not a GGUF file inside — pick another version")
+    if b"txtfusion." not in head: fail(f"{f['name']} is not a Krea 2 model inside, though Civitai lists it as {base} — pick another version")
+    dest = "/comfyui/models/diffusion_models/model.gguf"; open("/tmp/model.dest", "w").write(dest)
+else:
+    n = struct.unpack("<Q", part(f, 0, 7))[0]
+    if not is_krea2(json.loads(part(f, 8, 7 + n))): fail(f"{f['name']} is not a Krea 2 model inside, though Civitai lists it as {base} — pick another version")
+if rank(f) == 2 and f.get("sizeKB", 0) > 20e6: print(f"NOTE: {f['name']} is a full-precision file of {f['sizeKB'] / 1e6:.0f} GB — the image is bigger, so a new worker takes longer to start; the model's INT8 or FP8 version, if it has one, is lighter")
+if rank(f) == 4: print("WARNING: this version has only an NVFP4 file. It makes good pictures only on an RTX 50-series or B200-class GPU (Blackwell) — on older GPUs the picture comes out blurred. Tick a Blackwell GPU for this endpoint, or pick a version with another file.")
 print(f"Downloading {f['name']} ({f.get('sizeKB', 0) / 1e6:.1f} GB)")
-download(signed(f), dest, f.get("hashes", {}).get("SHA256", "").lower(), f["name"])
+open("/tmp/model.url", "w").write(signed(f)); open("/tmp/model.sha", "w").write(f.get("hashes", {}).get("SHA256", "").lower())   # aria2 fetches it below
 json.dump({"version": version["id"], "name": version.get("model", {}).get("name"), "file": f["name"], "base": base}, open("/comfyui/models/diffusion_models/model.json", "w"))
 PY
+
+# A Civitai model downloads in the background over many connections, so a 25 GB file arrives within RunPod's 30-minute build limit
+if [ -f /tmp/model.url ]; then
+  apt-get update -qq && apt-get install -y -qq aria2 >/dev/null
+  MODEL=$(cat /tmp/model.dest)
+  aria2c -q -x 16 -s 16 -k 64M --file-allocation=none --max-tries=5 --retry-wait=10 -d "$(dirname "$MODEL")" -o "$(basename "$MODEL")" "$(cat /tmp/model.url)" &
+  MODEL_PID=$!
+fi
 
 # the text encoder and VAE every Krea 2 model uses (Comfy-Org repack), pinned by SHA-256
 file() {
@@ -110,4 +135,17 @@ cd /comfyui
 git fetch --depth 1 https://github.com/Comfy-Org/ComfyUI.git tag v0.43.1
 git checkout -f v0.43.1
 uv pip install --python /opt/venv/bin/python -r requirements.txt "transformers>=4.50.3,<5" "huggingface-hub<1.0"
+# A GGUF model loads with a ComfyUI-GGUF node: leejet's fork (pinned) of city96's, which knows Krea 2; the worker swaps it in for model.gguf
+if [ "$(cat /tmp/model.dest)" = /comfyui/models/diffusion_models/model.gguf ]; then
+  git clone -q https://github.com/leejet/ComfyUI-GGUF.git custom_nodes/ComfyUI-GGUF
+  git -C custom_nodes/ComfyUI-GGUF checkout -q ff8d48666758866bcc9e93b22e1e07cb636e084f
+  uv pip install --python /opt/venv/bin/python -r custom_nodes/ComfyUI-GGUF/requirements.txt
+fi
 timeout 300 /opt/venv/bin/python main.py --quick-test-for-ci --cpu
+
+if [ -n "${MODEL_PID:-}" ]; then
+  wait "$MODEL_PID" || { echo "ERROR: the model download failed — try the build again" >&2; exit 1; }
+  if [ -s /tmp/model.sha ]; then echo "$(cat /tmp/model.sha)  $MODEL" | sha256sum -c - || { echo "ERROR: the model doesn't match its SHA-256 — try the build again" >&2; exit 1; }
+  else echo "No SHA-256 listed for this file — not checked"; fi
+  rm -f /tmp/model.url
+fi
