@@ -1,14 +1,14 @@
 # Krea 2 Universal — RunPod Serverless worker
 
-A ready-to-build [RunPod Serverless](https://runpod.io?ref=qpguwapm) worker for **any [Krea 2](https://huggingface.co/Comfy-Org/Krea-2) model on Civitai or Hugging Face** — Krea 2 fine-tunes. For Krea 2 Turbo models use [cobaltpear/civitai-krea2-turbo](https://github.com/cobaltpear/civitai-krea2-turbo). You paste the model's Civitai or Hugging Face link into the `Dockerfile`; the build downloads that model and bakes it into the image. Based on the official [`runpod/worker-comfyui`](https://github.com/runpod-workers/worker-comfyui).
+A ready-to-build [RunPod Serverless](https://runpod.io?ref=qpguwapm) worker for **any [Krea 2](https://huggingface.co/Comfy-Org/Krea-2) model on Civitai or Hugging Face** — Krea 2 and Krea 2 Turbo fine-tunes. You paste the model's Civitai or Hugging Face link into the `Dockerfile`; the build downloads that model and bakes it into the image. Based on the official [`runpod/worker-comfyui`](https://github.com/runpod-workers/worker-comfyui).
 
 > Some Civitai models are 18+. You download them with your own Civitai account and are responsible for following each model's license.
 
 ## What it takes
 
-- A **Checkpoint** whose base model is Krea 2. Krea 2 Turbo models are refused with a pointer to [civitai-krea2-turbo](https://github.com/cobaltpear/civitai-krea2-turbo); FLUX, SDXL, video models, LoRAs and others are refused at build time with a clear message — they need a different workflow.
-- An INT8 file first, then FP8 (both fit a 24 GB GPU), then BF16/FP16 (it runs on a 24 GB GPU too, from a bigger image), then GGUF (its largest; loaded with [ComfyUI-GGUF](https://github.com/leejet/ComfyUI-GGUF)), NVFP4 only when that is all there is (it needs an RTX 50-series or B200-class GPU) — INT4 and MXFP8 files are skipped — and only if its tensors are a Krea 2 model's. A model link takes the newest Krea 2 version with an INT8 or FP8 file your token can download (else the newest with any file above), so Early Access versions are passed over. It is checked by SHA-256 against Civitai and saved as `diffusion_models/model.safetensors` (or `model.gguf`); `model.json` next to it records which model and version it is.
-- On Hugging Face: a repo with a single-file model (a `.safetensors` of the whole Krea 2 model at its top). The files themselves don't say whether they are Turbo, so pick the Krea 2 worker for a Krea 2 repo. A file deeper in the repo needs a link to that file. A gated repo needs `HF_TOKEN=<a Read token>` in `civitai.env`. Link a file (`…/blob/main/<file>`) to pick one.
+- A **Checkpoint** whose base model is Krea 2 or Krea 2 Turbo. FLUX, SDXL, video models, LoRAs and others are refused at build time with a clear message — they need a different workflow.
+- An INT8 file first, then FP8 (both fit a 24 GB GPU), then BF16/FP16 (it runs on a 24 GB GPU too, from a bigger image), then GGUF (its largest; loaded with [ComfyUI-GGUF](https://github.com/leejet/ComfyUI-GGUF)), NVFP4 only when that is all there is (it needs an RTX 50-series or B200-class GPU) — INT4 and MXFP8 files are skipped — and only if its tensors are a Krea 2 model's. A model link takes the newest Krea 2 or Krea 2 Turbo version with an INT8 or FP8 file your token can download (else the newest with any file above), so Early Access versions are passed over. It is checked by SHA-256 against Civitai and saved as `diffusion_models/model.safetensors` (or `model.gguf`); `model.json` next to it records which model and version it is.
+- On Hugging Face: a repo with a single-file model (a `.safetensors` of the whole Krea 2 model at its top). A file deeper in the repo needs a link to that file. A gated repo needs `HF_TOKEN=<a Read token>` in `civitai.env`. Link a file (`…/blob/main/<file>`) to pick one.
 
 Krea 2's text encoder (Qwen3-VL 4B) and VAE are downloaded too, pinned by SHA-256, and ComfyUI is updated to a version that runs Krea 2. LoRAs: see [LoRAs](#loras).
 
@@ -93,7 +93,7 @@ To rebuild: commit any change to the `main` branch of your copy — RunPod build
 
 ## Use it
 
-Any client that sends ComfyUI API-format workflows to RunPod works. `pack.json` in this repo holds the standard Krea 2 workflow (Euler, simple, 52 steps, CFG 3.5, no negative prompt) and tells a client where the prompt, seed and size go (format `pack/1`, engine `comfyui`).
+Any client that sends ComfyUI API-format workflows to RunPod works. `pack.json` in this repo holds the standard Krea 2 workflow (Euler, simple, 52 steps, CFG 3.5, no negative prompt — Turbo models want 10 steps and CFG 1) and tells a client where the prompt, seed and size go (format `pack/1`, engine `comfyui`).
 
 Raw request:
 
