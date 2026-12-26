@@ -1,5 +1,5 @@
 #!/bin/sh
-# Krea 2 Universal (any Krea 2 model from Civitai or Hugging Face) — everything the worker image needs. The Dockerfile in your copy downloads this file
+# Krea 2 Universal (any Krea 2 or Krea 2 Turbo model from Civitai or Hugging Face) — everything the worker image needs. The Dockerfile in your copy downloads this file
 # from the original repo on every build, so fixes made there reach you with a rebuild.
 set -eu
 # civitai.env in your copy (made by Cobalt Pear's «Add your token» link) wins over the two Dockerfile lines
@@ -45,7 +45,7 @@ if hf:
     url = f"https://huggingface.co/{repo}/resolve/main/{f['rfilename']}"
     head = get(url, Range="bytes=0-7").read(); n = struct.unpack("<Q", head)[0]
     keys = list(json.loads(get(url, Range=f"bytes=8-{7 + n}").read()))
-    if not is_krea2(keys): fail(f"{f['rfilename']} is not a Krea 2 model — this worker takes Krea 2 models only")
+    if not is_krea2(keys): fail(f"{f['rfilename']} is not a Krea 2 model — this worker takes Krea 2 and Krea 2 Turbo models only")
     print(f"Hugging Face: {repo} — {f['rfilename']}")
     print(f"Downloading {f['rfilename']} ({f.get('size', 0) / 1e9:.1f} GB)")
     download(url, dest, (f.get("lfs") or {}).get("sha256", ""), f["rfilename"], auth)
@@ -83,7 +83,7 @@ if m: version = get(f"model-versions/{m.group(1)}")
 else:
     m = re.search(r"/models/(\d+)", link) or fail(f"CIVITAI_MODEL {link!r} is not a Civitai model link")
     vs = get(f"models/{m.group(1)}")["modelVersions"]
-    mine = [v for v in vs if v.get("baseModel") == "Krea 2"] or fail("no version of this model is Krea 2" + (" — its versions are Krea 2 Turbo: use cobaltpear/civitai-krea2-turbo for it" if any(v.get("baseModel") == "Krea 2 Turbo" for v in vs) else ""))
+    mine = [v for v in vs if v.get("baseModel") in ("Krea 2", "Krea 2 Turbo")] or fail("no version of this model is Krea 2 or Krea 2 Turbo")
     # the newest version with an INT8 or FP8 file (creators often put BF16, FP8, INT8 … in separate versions), else the newest with any file the worker loads
     ok = [v for v in mine if usable(v) and opens(usable(v)[0])]
     version = next((v for v in ok if rank(usable(v)[0]) < 2), ok[0] if ok else None) or fail("no version of this model has a file your token can download (Early Access versions need Buzz on Civitai)")
@@ -91,8 +91,7 @@ else:
 base, kind = version.get("baseModel", ""), version.get("model", {}).get("type", "")
 print(f"Civitai: {version.get('model', {}).get('name')} — {version.get('name')} (version {version['id']}, {base}, {kind})")
 if kind != "Checkpoint": fail(f"this is a {kind}, not a Checkpoint")
-if base == "Krea 2 Turbo": fail("this model's base is Krea 2 Turbo — use cobaltpear/civitai-krea2-turbo for it (this worker takes Krea 2 models only)")
-if base != "Krea 2": fail(f"this model's base is {base} — this worker takes Krea 2 models only")
+if base not in ("Krea 2", "Krea 2 Turbo"): fail(f"this model's base is {base} — this worker takes Krea 2 and Krea 2 Turbo models only")
 files = usable(version)
 if not files: fail("this version has no model file the worker loads (INT8, FP8, BF16, FP16, NVFP4 .safetensors or .gguf; INT4 and MXFP8 are not taken) — pick another version")
 f = files[0]
