@@ -67,6 +67,8 @@ def rank(f):
 def usable(v): return sorted((f for f in v.get("files", []) if rank(f) is not None), key=lambda f: (rank(f), -f["sizeKB"] if gguf(f) else f["sizeKB"]))
 def signed(f): return f["downloadUrl"] + ("&" if "?" in f["downloadUrl"] else "?") + "token=" + token
 def part(f, a, b): return urllib.request.urlopen(urllib.request.Request(signed(f), headers={"Range": f"bytes={a}-{b}", "User-Agent": "cobaltpear"}), timeout=120).read(b - a + 1)
+def final(f):   # aria2 gets the storage URL itself: following Civitai's redirect it reuses the civitai.com connection for b2-large.civitai.com (same Cloudflare address), and that gets a 403
+    with urllib.request.urlopen(urllib.request.Request(signed(f), headers={"Range": "bytes=0-0", "User-Agent": "cobaltpear"}), timeout=120) as r: return r.geturl()
 def opens(f):
     try: part(f, 0, 7); return True
     except urllib.error.HTTPError as e:
@@ -106,7 +108,7 @@ else:
 if rank(f) == 2 and f.get("sizeKB", 0) > 20e6: print(f"NOTE: {f['name']} is a full-precision file of {f['sizeKB'] / 1e6:.0f} GB — the image is bigger, so a new worker takes longer to start; the model's INT8 or FP8 version, if it has one, is lighter")
 if rank(f) == 4: print("WARNING: this version has only an NVFP4 file. It makes good pictures only on an RTX 50-series or B200-class GPU (Blackwell) — on older GPUs the picture comes out blurred. Tick a Blackwell GPU for this endpoint, or pick a version with another file.")
 print(f"Downloading {f['name']} ({f.get('sizeKB', 0) / 1e6:.1f} GB)")
-open("/tmp/model.url", "w").write(signed(f)); open("/tmp/model.sha", "w").write(f.get("hashes", {}).get("SHA256", "").lower())   # aria2 fetches it below
+open("/tmp/model.url", "w").write(final(f)); open("/tmp/model.sha", "w").write(f.get("hashes", {}).get("SHA256", "").lower())   # aria2 fetches it below
 json.dump({"version": version["id"], "name": version.get("model", {}).get("name"), "file": f["name"], "base": base}, open("/comfyui/models/diffusion_models/model.json", "w"))
 PY
 
