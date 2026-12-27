@@ -105,6 +105,25 @@ curl -X POST https://api.runpod.ai/v2/<ENDPOINT_ID>/runsync \
 
 The image comes back as base64 in `output.images[0].data`.
 
+### Inputs and outputs
+
+| Input | Where it goes |
+|---|---|
+| `input.workflow` | the workflow in `pack.json` (ComfyUI API format) — change the values below in it |
+| Prompt | `workflow["6"].inputs.text` |
+| Seed | `workflow["3"].inputs.seed` |
+| Size | `workflow["5"].inputs.width` / `height` — a multiple of 16 |
+| Steps · CFG · sampler · scheduler | `workflow["3"].inputs.steps` / `cfg` / `sampler_name` / `scheduler` |
+| `input.remote_loras` | optional — LoRAs by link, see **LoRAs** below |
+| `input.baked_loras` | optional — which built-in LoRAs to use, see **LoRAs** below |
+
+| Output | What it is |
+|---|---|
+| `output.images[0].data` | the picture as base64 PNG (`filename` next to it) |
+| `output.warning` | only when a LoRA had no effect or isn't built in |
+| `output.built_in` | the LoRA links built into this worker |
+| `error` | why it failed (a wrong model, a LoRA that won't download…) — the job's status is `FAILED` |
+
 Each model has its own best settings — see its Civitai page (sampler, steps, CFG, trigger words).
 
 ### LoRAs
