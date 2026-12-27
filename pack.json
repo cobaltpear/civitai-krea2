@@ -4,7 +4,7 @@
   "kind": "Text To Image",
   "id": "civitai-krea2",
   "label": "Krea 2 Universal",
-  "note": "Paste a Civitai model link in Cobalt Pear's «Your own worker» to set it up for that model. Takes Krea 2 models (Turbo ones: civitai-krea2-turbo). Start with the creator's settings; plain Krea 2 uses about 52 steps, CFG 3.5. Write full sentences. No negative prompt.",
+  "note": "Paste a Civitai model link in Cobalt Pear's «Your own worker» to set it up for that model. Takes Krea 2 and Krea 2 Turbo models (Turbo: 10 steps, CFG 1). Start with the creator's settings; plain Krea 2 uses about 52 steps, CFG 3.5. Write full sentences. No negative prompt.",
   "workflow": {
     "10": {
       "class_type": "UNETLoader",
