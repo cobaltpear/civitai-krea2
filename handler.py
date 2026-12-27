@@ -75,6 +75,47 @@ REMOTE_LORA_KEEP = int(os.environ.get("REMOTE_LORA_KEEP", max(4, REMOTE_LORA_MAX
 REMOTE_LORA_NAME = re.compile(r"remote_[A-Za-z0-9_-]{1,80}\.safetensors")
 
 
+# A VAE per request — input.remote_vae = {"name", "url", "sha256"}: downloaded to models/vae (cached while the worker lives)
+#   and read by name from the workflow's VAELoader (a Civitai version whose VAE file is «required»)
+VAE_DIR = "/comfyui/models/vae"
+
+
+def fetch_remote_vae(it):
+    """Download the VAE if missing. Returns an error string on failure, None on success."""
+    if not it:
+        return None
+    name, url, digest = (it if isinstance(it, dict) else {}).get("name"), (it or {}).get("url"), (it or {}).get("sha256")
+    if not (isinstance(name, str) and REMOTE_LORA_NAME.fullmatch(name) and isinstance(url, str)
+            and url.startswith("https://") and isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest)):
+        return f"invalid remote_vae: {name!r}"
+    os.makedirs(VAE_DIR, exist_ok=True)
+    dest = os.path.join(VAE_DIR, name)
+    if os.path.exists(dest):
+        os.utime(dest)
+        return None
+    print(f"worker-comfyui - Downloading VAE {name}")
+    tmp, h = dest + ".part", hashlib.sha256()
+    try:
+        with requests.get(url, stream=True, timeout=(10, 120)) as r:
+            r.raise_for_status()
+            with open(tmp, "wb") as f:
+                for chunk in r.iter_content(1 << 20):
+                    h.update(chunk)
+                    f.write(chunk)
+    except Exception as e:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        return f"VAE {name} download failed: {e}"
+    if h.hexdigest() != digest:
+        os.remove(tmp)
+        return f"VAE {name} sha256 mismatch"
+    os.replace(tmp, dest)
+    old = sorted((os.path.join(VAE_DIR, f) for f in os.listdir(VAE_DIR) if f.startswith(REMOTE_LORA_PREFIX)), key=os.path.getmtime)
+    for o in old[:-4]:
+        os.remove(o)
+    return None
+
+
 def fetch_remote_loras(items):
     """Download missing LoRAs only. Returns an error string on failure, None on success."""
     if not items:
@@ -908,6 +949,9 @@ def handler(job):
     lora_error = fetch_remote_loras(job_input.get("remote_loras"))
     if lora_error:
         return {"error": lora_error}
+    vae_error = fetch_remote_vae(job_input.get("remote_vae"))
+    if vae_error:
+        return {"error": vae_error}
 
     # Upload input images if they exist
     if input_images:
